@@ -191,3 +191,4 @@ The source folder includes `build_book.c` and `modern_book.txt` for compiling cu
 ## Documentation
 - **[MANUAL.md](MANUAL.md)** — Complete user manual covering book modes, tablebase sets, personality sliders, and UCI commands.
 - **[WHATS_NEW.md](WHATS_NEW.md)** — Full version history and technical changelog.
+- **[LICENSE](LICENSE)** — MIT License.
