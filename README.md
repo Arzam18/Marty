@@ -53,6 +53,16 @@
 
 ## Verified Strength
 
+### Estimated Strength by Mode
+
+| Mode | Key UCI Options | Estimated Elo (CCRL Scale) | Notes |
+| :--- | :--- | :---: | :--- |
+| **NNUE — Multi-Thread (4T)** | `UseNNUE=true`, `ClassicStyle=false`, `Threads=4` | **~3400–3430** | Lazy SMP (~7.3M+ nps; estimated +70–90 Elo scaling over 1T) |
+| **NNUE — Default (1T)** | `UseNNUE=true`, `ClassicStyle=false`, `Threads=1` | **~3330–3350** | Measured `3332–3347 ± 42` in 300-game `120+1` gauntlet (`~3.1–4.0M nps`) |
+| **Texel HCE (1T)** | `UseNNUE=false`, `ClassicStyle=false`, `Threads=1` | **~3220–3280** | Full modern search + Texel-tuned HCE with all 6 personality sliders (~55–100 Elo below NNUE) |
+| **Classic 1998 Style (1T)** | `ClassicStyle=true`, `Threads=1` | **~2450–2550** | Dials back modern search/NNUE to recapture authentic 1998 M-Chess Pro 8.0 character |
+
+### Benchmark Results
 - **Head-to-Head Verification (`fastchess`, 600 games, book-off, 1T, 64 MB):** **+20.9 ± 15.5 Elo** (`99.6% LOS`, `318.0/600`) over the MChess Pro 8 UCI v2.1 baseline (`+25.5 ± 21.3 Elo` at `5+0.05` non-PGO; `+16.2 ± 22.6 Elo` at `8+0.08` PGO vs. PGO).
 - **300-Game 3-Engine Gauntlet (`120+1`, book-off, 1T):** **3332–3347 Elo** estimated on CCRL-anchored scales (`170.0/300` adjudicated, `176.0/300` raw, `0` Marty time forfeits):
   - **84.0 / 100** (`+77 =14 -9`) vs. Absurd-1.0
