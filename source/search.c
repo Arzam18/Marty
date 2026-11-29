@@ -77,7 +77,7 @@ static void lmr_init(void) {
         for (int m = 0; m < 64; m++) {
             if (d == 0 || m == 0) g_lmr[d][m] = 0;
             else {
-                int r = (int)(0.68 + fast_ln((double)d) * fast_ln((double)m) / 2.05);
+                int r = (int)(1024.0 * (0.68 + fast_ln((double)d) * fast_ln((double)m) / 2.05));
                 g_lmr[d][m] = r < 0 ? 0 : r;
             }
         }
@@ -118,6 +118,10 @@ static inline int get_quiet_hist(const SearchState *st, Move m, int ply) {
         Move p4 = st->move_stack[ply - 4];
         h += st->cont_hist[MOVE_PIECE(p4)][p4.to][pc][m.to] / 2;
     }
+    if (ply >= 6 && ply < MAX_PLY && st->move_stack[ply - 6].piece_spec != 0) {
+        Move p6 = st->move_stack[ply - 6];
+        h += st->cont_hist[MOVE_PIECE(p6)][p6.to][pc][m.to] / 3;
+    }
     return h;
 }
 
@@ -136,21 +140,31 @@ static inline void update_quiet_hist(SearchState *st, Move m, int ply, int bonus
         Move p4 = st->move_stack[ply - 4];
         update_hist_entry(&st->cont_hist[MOVE_PIECE(p4)][p4.to][pc][m.to], bonus / 2);
     }
+    if (ply >= 6 && ply < MAX_PLY && st->move_stack[ply - 6].piece_spec != 0) {
+        Move p6 = st->move_stack[ply - 6];
+        update_hist_entry(&st->cont_hist[MOVE_PIECE(p6)][p6.to][pc][m.to], bonus / 3);
+    }
 }
 
-/* Multi-table Evaluation Correction History (Pawn + Non-Pawn W/B + Continuation) */
+/* Multi-table Evaluation Correction History (Pawn + Non-Pawn W/B + Minor + Major + 1/2-ply Continuation) */
 static inline int correct_eval(const Board *b, const SearchState *st, int raw_eval, int ply) {
     int side = b->side;
     int corr = st->pawn_corr[side][b->pawn_hash & CORR_MASK];
     corr += (st->nonpawn_corr[side][0][b->nonpawn_hash[0] & CORR_MASK] * 3) / 4;
     corr += (st->nonpawn_corr[side][1][b->nonpawn_hash[1] & CORR_MASK] * 3) / 4;
+    corr += (st->minor_corr[side][b->minor_hash & CORR_MASK] * 2) / 3;
+    corr += (st->major_corr[side][b->major_hash & CORR_MASK] * 2) / 3;
     if (ply >= 1 && ply < MAX_PLY && st->move_stack[ply - 1].piece_spec != 0) {
         Move p1 = st->move_stack[ply - 1];
         corr += st->cont_corr[side][MOVE_PIECE(p1)][p1.to] / 2;
     }
+    if (ply >= 2 && ply < MAX_PLY && st->move_stack[ply - 2].piece_spec != 0) {
+        Move p2 = st->move_stack[ply - 2];
+        corr += (st->cont_corr2[side][MOVE_PIECE(p2)][p2.to] * 2) / 5;
+    }
     int delta = corr / 128;
-    if (delta > 320) delta = 320;
-    if (delta < -320) delta = -320;
+    if (delta > 420) delta = 420;
+    if (delta < -420) delta = -420;
     int e = raw_eval + delta;
     if (e > MATE_SCORE - 501) e = MATE_SCORE - 501;
     if (e < -MATE_SCORE + 501) e = -MATE_SCORE + 501;
@@ -172,8 +186,8 @@ static inline void update_corr_hist(const Board *b, SearchState *st, int ply, in
     if (best_score <= -MATE_SCORE + 500 || best_score >= MATE_SCORE - 500) return;
     if (static_eval <= -MATE_SCORE + 500 || static_eval >= MATE_SCORE - 500) return;
     int diff = best_score - static_eval;
-    if (diff > 240) diff = 240;
-    if (diff < -240) diff = -240;
+    if (diff > 280) diff = 280;
+    if (diff < -280) diff = -280;
     int scaled = diff * 128;
     int w = depth * depth + 2 * depth + 1;
     if (w > 128) w = 128;
@@ -181,9 +195,15 @@ static inline void update_corr_hist(const Board *b, SearchState *st, int ply, in
     update_corr_entry(&st->pawn_corr[side][b->pawn_hash & CORR_MASK], scaled, w);
     update_corr_entry(&st->nonpawn_corr[side][0][b->nonpawn_hash[0] & CORR_MASK], scaled, (w * 3) / 4);
     update_corr_entry(&st->nonpawn_corr[side][1][b->nonpawn_hash[1] & CORR_MASK], scaled, (w * 3) / 4);
+    update_corr_entry(&st->minor_corr[side][b->minor_hash & CORR_MASK], scaled, (w * 2) / 3);
+    update_corr_entry(&st->major_corr[side][b->major_hash & CORR_MASK], scaled, (w * 2) / 3);
     if (ply >= 1 && ply < MAX_PLY && st->move_stack[ply - 1].piece_spec != 0) {
         Move p1 = st->move_stack[ply - 1];
         update_corr_entry(&st->cont_corr[side][MOVE_PIECE(p1)][p1.to], scaled, w / 2);
+    }
+    if (ply >= 2 && ply < MAX_PLY && st->move_stack[ply - 2].piece_spec != 0) {
+        Move p2 = st->move_stack[ply - 2];
+        update_corr_entry(&st->cont_corr2[side][MOVE_PIECE(p2)][p2.to], scaled, (w * 2) / 5);
     }
 }
 
@@ -372,7 +392,7 @@ static void score_quiets(const SearchState *st, Move *moves, int n, int ply) {
     }
 }
 
-static void score_qmoves(const Board *b, Move *moves, int n, Move tt_move) {
+static void score_qmoves(const Board *b, const SearchState *st, Move *moves, int n, Move tt_move) {
     for (int i = 0; i < n; i++) {
         Move *m = &moves[i];
         if (tt_move.piece_spec != 0 && same_move(*m, tt_move)) {
@@ -381,7 +401,8 @@ static void score_qmoves(const Board *b, Move *moves, int n, Move tt_move) {
             uint8_t vic = b->squares[m->to];
             if (MOVE_SPEC(*m) == SPEC_EP) vic = WP;
             uint8_t att = MOVE_PIECE(*m);
-            m->sort_score = 200000 + piece_val[vic] * 16 - piece_val[att];
+            int ch = st ? (st->cap_hist[att][m->to][piece_type_idx(vic)] / 4) : 0;
+            m->sort_score = 200000 + piece_val[vic] * 16 - piece_val[att] + ch;
         } else if (MOVE_SPEC(*m) >= SPEC_PROMO_N && MOVE_SPEC(*m) <= SPEC_PROMO_Q) {
             m->sort_score = 190000 + MOVE_SPEC(*m);
         } else {
@@ -461,7 +482,7 @@ static int quiesce(Board *b, const EngineSettings *cfg, SearchState *st, int alp
     Move moves[MAX_MOVES];
     int n = in_chk ? gen_pseudo_moves(b, moves) : gen_pseudo_captures(b, moves);
     if (in_chk) score_moves(b, st, moves, n, tt_move, ply);
-    else score_qmoves(b, moves, n, tt_move);
+    else score_qmoves(b, st, moves, n, tt_move);
 
     int legal_cnt = 0;
     Move best_move = {0};
@@ -588,7 +609,8 @@ static void record_beta_cutoff(const Board *b, SearchState *st, Move m, int dept
 static inline bool king_in_danger(const Board *b, int side) {
     int enemy = side ^ 1;
     uint64_t eq = b->bb[(enemy == WHITE) ? WQ : BQ];
-    if (!eq) return false;
+    uint64_t er = b->bb[(enemy == WHITE) ? WR : BR];
+    if (!eq && !er) return false;
     int ksq = (side == WHITE) ? b->wk_sq : b->bk_sq;
     uint64_t kz = BB_KING_ATK[ksq] | (1ULL << ksq);
     if (side == WHITE) kz |= (kz << 8);
@@ -597,17 +619,33 @@ static inline bool king_in_danger(const Board *b, int side) {
     uint64_t occ = b->occ[2];
     uint64_t ep = b->bb[(enemy == WHITE) ? WP : BP];
     if (ep & kz) atk += 2;
-    int qsq = ctz64(eq);
-    if ((bb_queen_attacks(qsq, occ) & kz) || BB_CHEBY_DIST[qsq][ksq] <= 3) atk += 2;
+    while (eq) {
+        int qsq = pop_lsb(&eq);
+        if ((bb_queen_attacks(qsq, occ) & kz) || BB_CHEBY_DIST[qsq][ksq] <= 3) atk += 2;
+    }
     uint64_t en = b->bb[(enemy == WHITE) ? WN : BN];
-    while (en) { int s = pop_lsb(&en); if (BB_KNIGHT_ATK[s] & kz) { atk++; break; } }
+    while (en) { int s = pop_lsb(&en); if (BB_KNIGHT_ATK[s] & kz) atk++; }
     uint64_t eb = b->bb[(enemy == WHITE) ? WB : BB];
-    while (eb) { int s = pop_lsb(&eb); if (bb_bishop_attacks(s, occ) & kz) { atk++; break; } }
-    uint64_t er = b->bb[(enemy == WHITE) ? WR : BR];
-    while (er) { int s = pop_lsb(&er); if (bb_rook_attacks(s, occ) & kz) { atk += 2; break; } }
+    while (eb) { int s = pop_lsb(&eb); if (bb_bishop_attacks(s, occ) & kz) atk++; }
+    uint64_t er2 = er;
+    while (er2) { int s = pop_lsb(&er2); if (bb_rook_attacks(s, occ) & kz) atk += 2; }
     int kr = (side == WHITE) ? (ksq >> 3) : (7 - (ksq >> 3));
-    if (kr >= 2) atk += 2;
-    return atk >= 4;
+    if (kr >= 2) {
+        atk += 2;
+    } else {
+        /* Broken pawn shield around back-rank king */
+        uint64_t own_p = b->bb[(side == WHITE) ? WP : BP];
+        int kf = ksq & 7;
+        int cf = kf < 1 ? 1 : (kf > 6 ? 6 : kf);
+        uint64_t sh_ranks = (side == WHITE) ? (BB_RANK_MASK[1] | BB_RANK_MASK[2]) : (BB_RANK_MASK[6] | BB_RANK_MASK[5]);
+        int missing = 0;
+        for (int ff = cf - 1; ff <= cf + 1; ff++) {
+            if ((own_p & BB_FILE_MASK[ff] & sh_ranks) == 0) missing++;
+        }
+        if (missing >= 2) atk += 2;
+    }
+    bool has_eq = (b->bb[(enemy == WHITE) ? WQ : BQ] != 0);
+    return has_eq ? (atk >= 4) : (atk >= 6);
 }
 
 static int alphabeta(Board *b, const EngineSettings *cfg, SearchState *st, int depth, int alpha, int beta, int ply, bool allow_null, bool in_chk, bool cut_node) {
@@ -694,11 +732,15 @@ static int alphabeta(Board *b, const EngineSettings *cfg, SearchState *st, int d
         depth--;
     }
 
+    int kdanger_cached = -1;
     bool kdanger = false;
     if (can_prune) {
         /* Reverse futility pruning (guarded against sharp king danger at depth >= 3) */
         if (depth <= 8 && eval > beta) {
-            if (depth >= 3) kdanger = king_in_danger(b, b->side);
+            if (depth >= 3) {
+                kdanger = king_in_danger(b, b->side);
+                kdanger_cached = kdanger ? 1 : 0;
+            }
             int rfp_max_d = kdanger ? 5 : 8;
             if (depth <= rfp_max_d) {
                 int rfp_margin = (improving ? 115 : 170) * depth + (tt_pv ? 50 : 0) + (kdanger ? 110 * depth : 0);
@@ -718,8 +760,9 @@ static int alphabeta(Board *b, const EngineSettings *cfg, SearchState *st, int d
     /* Adaptive Null-move pruning */
     if (cfg->null_move && allow_null && !in_chk && !is_pv && !has_excl && depth >= 3 && own_mat > 700 && beta < MATE_SCORE - 500 &&
         (cfg->classic_style || eval >= beta)) {
-        if (!cfg->classic_style && !kdanger && depth > 8) {
+        if (!cfg->classic_style && kdanger_cached < 0 && depth > 8) {
             kdanger = king_in_danger(b, b->side);
+            kdanger_cached = kdanger ? 1 : 0;
         }
         int R;
         if (cfg->classic_style) {
@@ -759,7 +802,7 @@ static int alphabeta(Board *b, const EngineSettings *cfg, SearchState *st, int d
         if (!(tt_hit && tt_depth >= depth - 3 && tt_score < pc_beta)) {
             Move pc_moves[MAX_MOVES];
             int pc_n = gen_pseudo_captures(b, pc_moves);
-            score_qmoves(b, pc_moves, pc_n, tt_move);
+            score_qmoves(b, st, pc_moves, pc_n, tt_move);
             for (int i = 0; i < pc_n; i++) {
                 pick_move(pc_moves, pc_n, i);
                 Move pm = pc_moves[i];
@@ -1063,14 +1106,30 @@ static int alphabeta(Board *b, const EngineSettings *cfg, SearchState *st, int d
             if (depth <= 7) {
                 int lmp_limit = (3 + depth * depth) / (improving ? 1 : 2);
                 if (legal_cnt > lmp_limit) {
-                    skip_quiets = true;
-                    continue;
+                    if (depth >= 3 && kdanger_cached < 0) {
+                        kdanger = king_in_danger(b, b->side);
+                        kdanger_cached = kdanger ? 1 : 0;
+                    }
+                    if (!kdanger || legal_cnt > lmp_limit + lmp_limit / 2) {
+                        skip_quiets = true;
+                        continue;
+                    }
                 }
             }
             if (depth <= 4 && qhist < -3500 * depth) continue;
             if (depth <= 5) {
                 int see_lim = 110 * depth * depth;
                 if (piece_val[MOVE_PIECE(m)] > see_lim && see_capture(b, m) < -see_lim) continue;
+            }
+            if (depth >= 3 && kdanger_cached < 0) {
+                int d_pre = depth < MAX_PLY ? depth : MAX_PLY - 1;
+                int m_pre = (legal_cnt + 1) < 64 ? (legal_cnt + 1) : 63;
+                int ld_pre = depth - (g_lmr[d_pre][m_pre] / 1024);
+                if (ld_pre < 0) ld_pre = 0;
+                if (ld_pre <= 7 && eval + 390 + 170 * ld_pre <= alpha) {
+                    kdanger = king_in_danger(b, b->side);
+                    kdanger_cached = kdanger ? 1 : 0;
+                }
             }
         }
 
@@ -1099,16 +1158,18 @@ static int alphabeta(Board *b, const EngineSettings *cfg, SearchState *st, int d
         /* Pre-compute LMR depth for lmr-aware futility pruning */
         int d_idx = depth < MAX_PLY ? depth : MAX_PLY - 1;
         int m_idx = legal_cnt < 64 ? legal_cnt : 63;
-        int pre_red = (is_quiet && depth >= 3) ? g_lmr[d_idx][m_idx] : 0;
+        int pre_red = (is_quiet && depth >= 3) ? (g_lmr[d_idx][m_idx] / 1024) : 0;
         int lmr_depth = depth - pre_red;
         if (lmr_depth < 0) lmr_depth = 0;
 
-        /* Futility pruning scaled by LMR depth and quiet history */
+        /* Futility pruning scaled by LMR depth, quiet history, and lazy king danger */
         if (can_prune && legal_cnt > 1 && is_quiet && !gives_chk && !is_killer) {
             int fp_hist = qhist / 64;
             if (fp_hist > 200) fp_hist = 200;
             if (fp_hist < -200) fp_hist = -200;
-            if (lmr_depth <= 7 && eval + 190 + 170 * lmr_depth + fp_hist <= alpha) {
+            int fp_max_d = kdanger ? 4 : 7;
+            int fp_margin = 190 + (kdanger ? 260 : 170) * lmr_depth + fp_hist;
+            if (lmr_depth <= fp_max_d && eval + fp_margin <= alpha) {
                 unmake_move(b, m);
                 continue;
             }
@@ -1131,17 +1192,22 @@ static int alphabeta(Board *b, const EngineSettings *cfg, SearchState *st, int d
             int red = 0;
             if (!cfg->classic_style && depth >= 3 && legal_cnt >= 2 && !in_chk && ext == 0) {
                 if (is_quiet) {
-                    red = g_lmr[d_idx][m_idx];
-                    if (tt_pv) red--;
-                    if (!improving) red++;
-                    if (cut_node) red += (tt_pv || kdanger) ? 1 : 2;
-                    if (tt_is_cap) red++;
-                    if (gives_chk) red--;
-                    if (is_killer) red--;
-                    red -= qhist / 6144;
+                    int r = g_lmr[d_idx][m_idx];
+                    if (tt_pv) r -= 1024;
+                    if (!improving) r += 850;
+                    if (cut_node) r += (tt_pv || kdanger) ? 900 : 1850;
+                    if (tt_is_cap) r += 900;
+                    if (gives_chk) r -= 1024;
+                    if (is_killer) r -= 1024;
+                    r -= (qhist * 1024) / 6144;
+                    red = r / 1024;
                 } else if (is_bad_cap && !gives_chk) {
-                    red = g_lmr[d_idx][m_idx] / 2;
-                    if (tt_pv) red--;
+                    int r = g_lmr[d_idx][m_idx] / 2;
+                    if (tt_pv) r -= 1024;
+                    red = r / 1024;
+                } else if (!gives_chk && depth >= 4 && MOVE_IS_CAP(m)) {
+                    int ch = st->cap_hist[MOVE_PIECE(m)][m.to][piece_type_idx(cap_vic)];
+                    if (ch < -2500) red = 1;
                 }
                 if (red < 0) red = 0;
                 if (depth - 1 - red < 1) red = depth - 2;
@@ -1456,7 +1522,10 @@ void search_go(Board *b, const EngineSettings *cfg, SearchState *st) {
         memset(st->cont_hist, 0, sizeof(st->cont_hist));
         memset(st->pawn_corr, 0, sizeof(st->pawn_corr));
         memset(st->nonpawn_corr, 0, sizeof(st->nonpawn_corr));
+        memset(st->minor_corr, 0, sizeof(st->minor_corr));
+        memset(st->major_corr, 0, sizeof(st->major_corr));
         memset(st->cont_corr, 0, sizeof(st->cont_corr));
+        memset(st->cont_corr2, 0, sizeof(st->cont_corr2));
         st->hist_gen = g_hist_clear_gen;
     } else {
         for (int p = 0; p < 14; p++)
@@ -1551,7 +1620,10 @@ void search_go(Board *b, const EngineSettings *cfg, SearchState *st) {
                 memset(w->st.cont_hist, 0, sizeof(w->st.cont_hist));
                 memset(w->st.pawn_corr, 0, sizeof(w->st.pawn_corr));
                 memset(w->st.nonpawn_corr, 0, sizeof(w->st.nonpawn_corr));
+                memset(w->st.minor_corr, 0, sizeof(w->st.minor_corr));
+                memset(w->st.major_corr, 0, sizeof(w->st.major_corr));
                 memset(w->st.cont_corr, 0, sizeof(w->st.cont_corr));
+                memset(w->st.cont_corr2, 0, sizeof(w->st.cont_corr2));
                 w->st.hist_gen = g_hist_clear_gen;
             } else {
                 for (int p = 0; p < 14; p++)

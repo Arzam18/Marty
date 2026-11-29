@@ -2,7 +2,7 @@
   <img src="assets/marty-logo.png" alt="Marty Chess Engine Tribute Logo" width="420">
 </p>
 
-<h1 align="center">Marty v1</h1>
+<h1 align="center">Marty v2</h1>
 
 <p align="center">
   <strong>Native Cross-Platform UCI Chess Engine &bull; A Modern Tribute to M-Chess Professional 8.0 (1998)</strong><br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/tedsummers/Marty/releases/tag/v1">Download Marty v1 Release Packages</a> &bull;
+  <a href="https://github.com/tedsummers/Marty/releases/tag/v2">Download Marty v2 Release Packages</a> &bull;
   <a href="MANUAL.md">User Manual</a> &bull;
   <a href="WHATS_NEW.md">Changelog</a>
 </p>
@@ -19,28 +19,27 @@
 
 ## Overview
 
-**Marty v1** is a standalone, native C11 UCI chess engine inspired by Marty Hirsch's legendary 1998 DOS engine, **M-Chess Professional 8.0**. Built on a 64-bit Magic Bitboard core with an embedded 4-king-bucket AVX2 SCReLU NNUE, multi-threaded Lazy SMP, and a modern alpha-beta search, Marty brings 3330–3350+ Elo strength to Linux, Windows, and macOS while preserving compatibility with M-Chess Pro 8.0's `.M80` opening books (`PRBOOK/`), personality sliders (`SETTINGS.M80`), and complete 3- and 4-piece Distance-to-Mate endgame tablebases (`TB/`).
+**Marty v2** is a standalone, native C11 UCI chess engine inspired by Marty Hirsch's legendary 1998 DOS engine, **M-Chess Professional 8.0**. Built on a 64-bit Magic Bitboard core with an embedded **10-king-bucket `H=512` AVX2 SCReLU NNUE** (with king-bucketed PSQT and lazy accumulators), multi-threaded Lazy SMP, and a modern alpha-beta search, Marty v2 delivers a verified **+346 Elo jump over Marty v1** across Linux, Windows, and macOS while preserving full compatibility with M-Chess Pro 8.0's `.M80` opening books (`PRBOOK/`), personality sliders (`SETTINGS.M80`), and complete 3- and 4-piece Distance-to-Mate endgame tablebases (`TB/`).
 
 ---
 
 ## Key Features
 
 ### Evaluation & Playing Modes
-- **Standalone 4-King-Bucket SCReLU NNUE (`UseNNUE=true`, default):** Factorized `(768×4 → 256)×2 → 8` SCReLU neural network with horizontal king mirroring, a global Linear PSQT skip-connection, per-thread Finny Tables, and AVX2 SIMD acceleration (with portable scalar fallback). Runs at **~3.1–4.0M nps** single-threaded and **~7.3M+ nps** on 4 threads.
+- **Standalone 10-King-Bucket `H=512` SCReLU NNUE (`UseNNUE=true`, default):** Factorized `(768×10 → 512)×2 → 8` SCReLU neural network trained on **33.98M Stockfish-labeled quiet positions**, with horizontal king mirroring, a factorized king-bucketed `10×768×8` PSQT skip-connection, **lazy accumulator updates**, per-thread Finny Tables, and AVX2 SIMD acceleration (with portable scalar fallback). Runs at **~2.5–3.0M nps** single-threaded and **~9.5M+ nps** on 4 threads. Supports loading custom `MTY2` nets via `EvalFile`.
 - **Texel-Tuned Classical HCE (`UseNNUE=false`):** Full tapered middlegame/endgame handcrafted evaluation (532 features) with a lockless thread-local Pawn Hash Table, keeping all **6 original personality sliders** (`Aggression`, `Mobility`, `Centrality`, `KingPlacement`, `PawnStructure`, `PassedPawns`) active.
 - **Classic 1998 Style (`ClassicStyle=true`):** Dials back modern search pruning and NNUE evaluation to recapture the classic 1990s M-Chess playing character.
-- **Endgame Scaling:** Automatic drawish endgame scaling for pure opposite-colored bishop endings, pawnless small-advantage endings, and 50-move rule damping.
+- **Endgame Scaling:** Automatic drawish endgame scaling for pure opposite-colored bishops (`5/8`), OCB + rooks (`3/4`), wrong-colored rook pawns (`1/16`), pawnless small-advantage endings (`1/4`), and 50-move rule damping.
 
 ### Search Architecture
 - **64-Bit Magic Bitboard Core:** `O(1)` sliding piece attacks, `popcnt` evaluation, 64-bit Zobrist hashing, and full X-ray bitboard Static Exchange Evaluation (SEE).
 - **Multi-Threaded Lazy SMP (`Threads` 1–64):** Persistent cache-line-aligned worker pool, 16-byte lockless 4-bucket XOR transposition table (`Hash` up to 4096 MB) with `ttPv` flags and generation aging, plus best-thread voting.
 - **Tactical Stability & Pruning:**
   - True staged move picker (`TT Move → Good Captures → Killers → Countermove → Quiets → Bad Captures`).
-  - Fast bitboard `king_in_danger()` guards tightening Reverse Futility Pruning, clamping Null-Move Pruning `extra` reductions, triggering high-depth NMP verification, skipping ProbCut under acute king attack, and moderating `cut_node` LMR.
-  - Check-safe bad-capture SEE, quiet SEE, and history leaf pruning so checking sacrifices are never blindly pruned.
-  - Bounded check extensions, capped Double Singular Extensions (with multi-cut & negative extensions), Internal Iterative Reductions (IIR), ProbCut, LMP, history-modulated Futility Pruning, verified Razoring, and `quiesce()` TT stand-pat refinement with losing quiet-evasion pruning.
+  - Upgraded bitboard `king_in_danger()` guards (multi-attacker accumulation, broken pawn shield, non-queen rook+minor attacks) lazily cached per node, tightening RFP, Futility Pruning, LMP, NMP reductions/verification, ProbCut, and `cut_node` LMR.
+  - 1024-scale fractional LMR, Capture LMR, check-safe bad-capture/quiet SEE and history leaf pruning, capped Double Singular Extensions, IIR, ProbCut, verified Razoring, and `quiesce()` TT stand-pat + `cap_hist` ordering.
 - **History & Time Management:**
-  - 4-table Evaluation Correction History (`pawn`, White/Black `non-pawn`, `continuation`) with gravity decay, 4-ply Continuation History (`ply-1/2/4`), Capture History, and Stockfish-style linear history bonus/malus.
+  - **7-table Evaluation Correction History** (`pawn`, White/Black `non-pawn`, `minor`, `major`, `cont_corr`, `cont_corr2`) with gravity decay, **6-ply Continuation History**, Capture History, and Stockfish-style linear history bonus/malus.
   - Null-move repetition isolation (`rep_start`), draw-score randomization, 50-move TT cutoff guards, fail-low aspiration `beta` shrinking, and phase/stability/node-fraction/score-drop UCI time management with full `ponder` support.
 
 ### Opening Books & Endgame Tablebases
@@ -53,27 +52,25 @@
 
 ## Verified Strength
 
+### Benchmark Results (Marty v2)
+- **Marty v2 PGO vs. Marty v1 PGO (`fastchess`, 400 games, `8+0.08`, book-off, 1T, 64 MB):** **+346.12 ± 40.79 Elo** (`nElo +528.31`, **100.00% LOS**, `352.0/400 = 88.00%`, `+315 =74 -11`, `Ptnml(0-2): [0, 4, 13, 58, 125]` — 125 2–0 sweeps and zero 0–2 pair losses).
+- **Maverick NNUE 100-Game Rematch (`20+0.2`, book-off, 1T, 128 MB, exact v1 match openings):** Improved from Marty v1's `25.0/100 (+0 =50 -50, −190.8 Elo)` to **`40.5/100 (+4 =73 -23, −66.8 ± 33.1 Elo)`** — **+124.0 Elo** real gain (`White: 22.5/50 (+3 =39 -8)`, `Black: 18.0/50 (+1 =34 -15)`, cutting losses by 54% with only 1 0–2 pair loss in 50 pairs).
+- **Evaluation Accuracy Audit (`350` real Maverick match quiet positions vs. Stockfish depth 12):** Depth-10 MAE cut from `52.0 → 25.8 cp` (−50%), bias `−10.6 → −0.6 cp`, correlation `6.2×` higher (`0.095 → 0.592`), and sign accuracy on `|SF| ≥ 100 cp` rose from `63.2% → 100.0%`.
+
 ### Estimated Strength by Mode
 
 | Mode | Key UCI Options | Estimated Elo (CCRL Scale) | Notes |
 | :--- | :--- | :---: | :--- |
-| **NNUE — Multi-Thread (4T)** | `UseNNUE=true`, `ClassicStyle=false`, `Threads=4` | **~3400–3430** | Lazy SMP (~7.3M+ nps; estimated +70–90 Elo scaling over 1T) |
-| **NNUE — Default (1T)** | `UseNNUE=true`, `ClassicStyle=false`, `Threads=1` | **~3330–3350** | Measured `3332–3347 ± 42` in 300-game `120+1` gauntlet (`~3.1–4.0M nps`) |
-| **Texel HCE (1T)** | `UseNNUE=false`, `ClassicStyle=false`, `Threads=1` | **~3220–3280** | Full modern search + Texel-tuned HCE with all 6 personality sliders (~55–100 Elo below NNUE) |
+| **NNUE — Multi-Thread (4T)** | `UseNNUE=true`, `ClassicStyle=false`, `Threads=4` | **~3580–3640+** | Lazy SMP (`~9.5M+ nps`) |
+| **NNUE — Default (1T)** | `UseNNUE=true`, `ClassicStyle=false`, `Threads=1` | **~3500–3550+** | Verified `+346 Elo` vs. Marty v1 and `+124 Elo` vs. Maverick NNUE |
+| **Texel HCE (1T)** | `UseNNUE=false`, `ClassicStyle=false`, `Threads=1` | **~3250–3300** | Full modern v2 search + Texel-tuned HCE with all 6 personality sliders |
 | **Classic 1998 Style (1T)** | `ClassicStyle=true`, `Threads=1` | **~2450–2550** | Dials back modern search/NNUE to recapture authentic 1998 M-Chess Pro 8.0 character |
-
-### Benchmark Results
-- **Head-to-Head Verification (`fastchess`, 600 games, book-off, 1T, 64 MB):** **+20.9 ± 15.5 Elo** (`99.6% LOS`, `318.0/600`) over the MChess Pro 8 UCI v2.1 baseline (`+25.5 ± 21.3 Elo` at `5+0.05` non-PGO; `+16.2 ± 22.6 Elo` at `8+0.08` PGO vs. PGO).
-- **300-Game 3-Engine Gauntlet (`120+1`, book-off, 1T):** **3332–3347 Elo** estimated on CCRL-anchored scales (`170.0/300` adjudicated, `176.0/300` raw, `0` Marty time forfeits):
-  - **84.0 / 100** (`+77 =14 -9`) vs. Absurd-1.0
-  - **56.5 / 100** (`+29 =55 -16`) vs. Strong Malt 1.0
-  - **29.5 / 100** adj. (`35.5/100` raw) vs. Patricia 5.1
 
 ---
 
 ## Prebuilt Binaries & Quick Start
 
-Download the ready-to-run package (`Marty_v1.zip` or `Marty_v1.tar.gz`) from the **[Releases](https://github.com/tedsummers/Marty/releases/tag/v1)** page, or clone this repository directly.
+Download the ready-to-run package (`Marty_v2.zip` or `Marty_v2.tar.gz`) from the **[Releases](https://github.com/tedsummers/Marty/releases/tag/v2)** page, or clone this repository directly.
 
 | Binary | Platform | Notes |
 | :--- | :--- | :--- |
@@ -108,6 +105,7 @@ Download the ready-to-run package (`Marty_v1.zip` or `Marty_v1.tar.gz`) from the
 | `Tablebases` | `check` | `true` | `true`/`false` | Enable/disable 3- & 4-piece DTM tablebases |
 | `TablebasePath` | `string` | `TB` | Path | Folder containing `.TBW`/`.TBB` files |
 | `UseNNUE` | `check` | `true` | `true`/`false` | Use embedded NNUE (`false` = Texel HCE) |
+| `EvalFile` | `string` | `<embedded>` | Path | Load an external `MTY2` `.nnue` network file |
 | `ClassicStyle` | `check` | `false` | `true`/`false` | 1998 M-Chess style mode |
 | `Ponder` | `check` | `true` | `true`/`false` | Think on opponent's time |
 | `NullMove` | `check` | `true` | `true`/`false` | Enable/disable null-move pruning |
@@ -159,13 +157,13 @@ make macos      # -> marty_uci_mac_intel + marty_uci_mac_arm64
   ```bash
   cd Marty/source
   gcc -m64 -O3 -flto=auto -mpopcnt -mavx2 -std=c11 -o ../marty_uci_x64.exe \
-      uci.c board.c movegen.c eval.c hce_weights.c nnue.c nnue_weights.c tt.c book.c tb.c search.c tables.c bitboard.c
+      uci.c board.c movegen.c eval.c hce_weights.c nnue.c nnue_embed.S tt.c book.c tb.c search.c tables.c bitboard.c
   ```
 - **macOS (Apple Silicon `clang`):**
   ```bash
   cd Marty/source
   clang -O3 -flto -std=c11 -pthread -o ../marty_uci_mac_arm64 \
-      uci.c board.c movegen.c eval.c hce_weights.c nnue.c nnue_weights.c tt.c book.c tb.c search.c tables.c bitboard.c
+      uci.c board.c movegen.c eval.c hce_weights.c nnue.c nnue_embed.S tt.c book.c tb.c search.c tables.c bitboard.c
   ```
 - **Non-AVX2 CPUs:** Simply omit `-mavx2` (and `-mpopcnt` on very old hardware); `nnue.c` automatically falls back to portable scalar C11 code.
 

@@ -76,12 +76,23 @@ void zobrist_init(void) {
     g_zob_inited = true;
 }
 
+static const uint8_t ZOB_PC_FLAGS[14] = {
+    /* EMPTY */ 0,
+    /* WP */ 1, /* WN */ 2|8, /* WB */ 2|8, /* WR */ 2|16, /* WQ */ 2|16, /* WK */ 2|8|16,
+    /* BORDER */ 0,
+    /* BP */ 1, /* BN */ 4|8, /* BB */ 4|8, /* BR */ 4|16, /* BQ */ 4|16, /* BK */ 4|8|16
+};
+
 static inline void zob_xor_piece(Board *b, int sq, int p) {
     uint64_t k = ZOB_PC[p][sq];
+    uint8_t fl = ZOB_PC_FLAGS[p];
     b->hash ^= k;
-    if (p == WP || p == BP) b->pawn_hash ^= k;
-    else if (p >= WN && p <= WK) b->nonpawn_hash[WHITE] ^= k;
-    else if (p >= BN && p <= BK) b->nonpawn_hash[BLACK] ^= k;
+    if (fl & 1) b->pawn_hash ^= k;
+    else {
+        b->nonpawn_hash[(fl >> 2) & 1] ^= k;
+        if (fl & 8)  b->minor_hash ^= k;
+        if (fl & 16) b->major_hash ^= k;
+    }
 }
 
 static bool ep_hash_active(const Board *b) {
@@ -102,6 +113,8 @@ void zobrist_compute_full(Board *b) {
     b->pawn_hash = 0;
     b->nonpawn_hash[0] = 0;
     b->nonpawn_hash[1] = 0;
+    b->minor_hash = 0;
+    b->major_hash = 0;
     uint64_t occ = b->occ[2];
     while (occ) {
         int sq = pop_lsb(&occ);
@@ -254,6 +267,8 @@ bool make_move(Board *b, Move m) {
     u->pawn_hash = b->pawn_hash;
     u->nonpawn_hash[0] = b->nonpawn_hash[0];
     u->nonpawn_hash[1] = b->nonpawn_hash[1];
+    u->minor_hash = b->minor_hash;
+    u->major_hash = b->major_hash;
     u->mat_balance = b->mat_balance;
     u->w_mat = b->w_mat;
     u->b_mat = b->b_mat;
@@ -382,7 +397,7 @@ bool make_move(Board *b, Move m) {
         if (b->acc_ply + 1 < NNUE_STACK) {
             uint8_t c_pc = (spec == SPEC_EP) ? ep_pc : cap;
             int c_sq = (spec == SPEC_EP) ? ep_cap_sq : to;
-            nnue_update_move(b, &b->nnue_acc[b->acc_ply + 1], &b->nnue_acc[b->acc_ply],
+            nnue_update_move(b, b->acc_ply + 1,
                              pc, from, to, placed, c_pc, c_sq, spec, castle_rook, r_from, r_to);
         }
         b->acc_ply++;
@@ -445,6 +460,8 @@ void unmake_move(Board *b, Move m) {
     b->pawn_hash = u->pawn_hash;
     b->nonpawn_hash[0] = u->nonpawn_hash[0];
     b->nonpawn_hash[1] = u->nonpawn_hash[1];
+    b->minor_hash = u->minor_hash;
+    b->major_hash = u->major_hash;
     b->mat_balance = u->mat_balance;
     b->w_mat = u->w_mat;
     b->b_mat = u->b_mat;

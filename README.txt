@@ -1,4 +1,4 @@
-Marty v1 (Standalone UCI Package)
+Marty v2 (Standalone UCI Package)
 =================================
 Author: Ted Summers (MChess 8 Gemini A.I. Mod)
 
@@ -15,7 +15,7 @@ Contents:
   TB/                 - Complete 3- and 4-piece Endgame Tablebases (.TBW/.TBB)
   MANUAL.md           - Full user manual for features, modes, and options
   WHATS_NEW.md        - Version history and summary of improvements
-  source/             - Complete C source code and Makefile
+  source/             - Complete C11 source code, embedded marty.nnue, and Makefile
 
 Usage:
   Run the appropriate binary for your platform from this directory,
@@ -29,4 +29,4 @@ UCI Options:
   PawnStructure (0..8), PassedPawns (0..8), RandomLimit (0..100, default 0),
   Contempt (-200..200), NullMove (true/false), Extensions (true/false),
   Ponder (true/false, default true), ClassicStyle (true/false, default false),
-  UseNNUE (true/false, default true)
+  UseNNUE (true/false, default true), EvalFile (default <embedded>)

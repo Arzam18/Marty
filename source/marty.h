@@ -58,6 +58,8 @@ typedef struct {
     uint64_t hash;
     uint64_t pawn_hash;
     uint64_t nonpawn_hash[2];
+    uint64_t minor_hash;
+    uint64_t major_hash;
     int16_t mat_balance;
     int16_t w_mat;
     int16_t b_mat;
@@ -79,6 +81,8 @@ typedef struct Board {
     uint64_t hash;
     uint64_t pawn_hash;
     uint64_t nonpawn_hash[2]; /* 0=White non-pawns, 1=Black non-pawns */
+    uint64_t minor_hash;      /* Kings + Knights + Bishops */
+    uint64_t major_hash;      /* Kings + Rooks + Queens */
     int16_t mat_balance; /* White - Black in half-cp */
     int16_t w_mat;       /* White non-king non-pawn material */
     int16_t b_mat;       /* Black non-king non-pawn material */
@@ -145,7 +149,10 @@ typedef struct {
     int16_t cont_hist[14][64][14][64];
     int16_t pawn_corr[2][CORR_SIZE];
     int16_t nonpawn_corr[2][2][CORR_SIZE];
+    int16_t minor_corr[2][CORR_SIZE];
+    int16_t major_corr[2][CORR_SIZE];
     int16_t cont_corr[2][14][64];
+    int16_t cont_corr2[2][14][64];
     Move killers[MAX_PLY][2];
     Move countermoves[14][64];
     Move move_stack[MAX_PLY];

@@ -2,3 +2,11 @@
 *.gcda
 *.gcno
 *.pdb
+tools/data/
+tools/marty_datagen
+tools/sf_relabel
+tools/train_nnue
+tools/openings.epd
+marty_v2_vs_maverick_rematch.pgn
+Marty_v*.zip
+Marty_v*.tar.gz

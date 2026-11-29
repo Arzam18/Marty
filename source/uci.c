@@ -99,7 +99,7 @@ static uint64_t perft(Board *b, int depth) {
 }
 
 static void handle_uci(const EngineSettings *cfg) {
-    printf("id name Marty v1\n");
+    printf("id name Marty v2\n");
     printf("id author Ted Summers (MChess 8 Gemini A.I. Mod)\n");
     printf("option name Hash type spin default %d min 1 max 4096\n", cfg->hash_mb);
     printf("option name Threads type spin default %d min 1 max 64\n", cfg->threads);
@@ -111,6 +111,7 @@ static void handle_uci(const EngineSettings *cfg) {
     printf("option name DeterministicBook type check default %s\n", cfg->deterministic_book ? "true" : "false");
     printf("option name ClassicStyle type check default %s\n", cfg->classic_style ? "true" : "false");
     printf("option name UseNNUE type check default %s\n", cfg->use_nnue ? "true" : "false");
+    printf("option name EvalFile type string default <embedded>\n");
     printf("option name Tablebases type check default %s\n", cfg->use_tb ? "true" : "false");
     printf("option name TablebasePath type string default %s\n", cfg->tb_path);
     printf("option name Aggression type spin default %d min 0 max 8\n", cfg->aggression);
@@ -172,6 +173,11 @@ static void handle_setoption(EngineSettings *cfg, char *line) {
         cfg->classic_style = (strcasecmp(val, "true") == 0 || strcmp(val, "1") == 0);
     } else if (strcasecmp(name, "UseNNUE") == 0) {
         cfg->use_nnue = (strcasecmp(val, "true") == 0 || strcmp(val, "1") == 0);
+    } else if (strcasecmp(name, "EvalFile") == 0) {
+        if (!nnue_load_file(val)) {
+            printf("info string Failed to load EvalFile: %s\n", val);
+            fflush(stdout);
+        }
     } else if (strcasecmp(name, "Tablebases") == 0) {
         cfg->use_tb = (strcasecmp(val, "true") == 0 || strcmp(val, "1") == 0);
     } else if (strcasecmp(name, "TablebasePath") == 0) {
@@ -339,6 +345,7 @@ static void handle_go(Board *b, const EngineSettings *cfg, char *line) {
 int main(void) {
     bb_init();
     zobrist_init();
+    nnue_init_embedded();
     EngineSettings cfg;
     settings_init_defaults(&cfg);
     if (file_exists("SETTINGS.M80"))

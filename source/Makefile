@@ -1,9 +1,9 @@
 CC = gcc
 CFLAGS = -m32 -O3 -Wall -Wextra -std=c11 -pthread
 
-SRCS = uci.c board.c movegen.c eval.c hce_weights.c nnue.c nnue_weights.c tt.c book.c tb.c search.c tables.c bitboard.c
-HDRS = marty.h tables.h bitboard.h hce_weights.h hce_eval.h nnue.h
-OBJS = $(SRCS:.c=.o)
+SRCS = uci.c board.c movegen.c eval.c hce_weights.c nnue.c nnue_embed.S tt.c book.c tb.c search.c tables.c bitboard.c
+HDRS = marty.h tables.h bitboard.h hce_weights.h hce_eval.h nnue.h marty.nnue
+OBJS = uci.o board.o movegen.o eval.o hce_weights.o nnue.o nnue_embed.o tt.o book.o tb.o search.o tables.o bitboard.o
 TARGET = marty_uci
 
 all: $(TARGET)

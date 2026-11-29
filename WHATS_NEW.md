@@ -1,6 +1,22 @@
-# Marty v1 — What's New & Changed vs. Original M-Chess Professional 8.0 (1998)
+# Marty v2 — What's New & Changed vs. Original M-Chess Professional 8.0 (1998)
 
-**Marty v1** *(Ted Summers — MChess 8 Gemini A.I. Mod)* is a native, modernized UCI engine derived from Marty Hirsch's 1998 DOS engine (**M-Chess Professional 8.0 / `MCP8.EXE`**). It preserves the chess character, opening book, and endgame tablebases of the original while upgrading the architecture, search, NNUE evaluation, and platform support.
+**Marty v2** *(Ted Summers — MChess 8 Gemini A.I. Mod)* is a native, modernized UCI engine derived from Marty Hirsch's 1998 DOS engine (**M-Chess Professional 8.0 / `MCP8.EXE`**). It preserves the chess character, opening book, and endgame tablebases of the original while upgrading the architecture, search, NNUE evaluation, and platform support.
+
+---
+
+### 8. Marty v2 — 10-King-Bucket H=512 NNUE, Expanded Search & Lazy Accumulators (**+346.1 ± 40.8 Elo** vs. Marty v1; **100.0% LOS**)
+- **10-King-Bucket `H=512` Factorized SCReLU NNUE + King-Bucketed PSQT (`nnue.h`, `nnue.c`, `nnue_embed.S`, `marty.nnue`):**
+  - Upgraded from Marty v1's `(768×4 → 256)×2 → 8` net with global PSQT to a **factorized `(768×10 → 512)×2 → 8` SCReLU NNUE** with **10 horizontally-mirrored king buckets** (fine rank-by-rank king-safety resolution across ranks 1–4) and a **factorized king-bucketed `10×768×8` PSQT skip-connection** (`MTY2` binary format).
+  - Embedded cleanly via cross-platform `.incbin` (`nnue_embed.S`) with optional external net loading via the new **`EvalFile`** UCI option (`default <embedded>`).
+  - Trained 100% locally on CPU (`tools/marty_datagen.c`, `tools/sf_relabel.c`, `tools/train_nnue.cpp`) on **33.98M Stockfish-labeled quiet positions** (combining Gen-1 self-play + 15.0M on-policy castling-aware middlegame-rich games relabeled at `nodes=1400`, rebalanced to 30.8M with 18.1M opening/middlegame positions), using material-initialized PSQT (`3×` LR, zero weight decay), `CP_SCALE=320`, and 10-epoch cosine AdamW (`37,600` steps, `val_MSE = 0.007287`, zero quantization clipping).
+  - Calibrated `NNUE_SCALE = 350` against Marty's search pruning margins, cutting static/depth-10 evaluation MAE in half (`52.0 → 25.8 cp`), eliminating bias (`−10.6 → −0.6 cp`), raising correlation `6.2×` (`0.095 → 0.592`), and achieving `100.0%` sign accuracy on `|SF| ≥ 100 cp` real match positions.
+- **Lazy NNUE Accumulator Updates (`nnue.c`, `board.c`):** Deferred accumulator updates until evaluation (`nnue_ensure_computed()`) while retaining per-thread Finny Tables for king-bucket refreshes—verified bit-exact (`max_diff = 0` across 15,312 deep search/null-move nodes), reaching **~2.5–3.0M nps** single-threaded and **~9.5M+ nps** on 4T Lazy SMP.
+- **Expanded Correction History, King-Danger Guards & Search Precision (`marty.h`, `board.c`, `search.c`, `eval.c`):**
+  - Added incremental `minor_hash` & `major_hash` (branchless `ZOB_PC_FLAGS`) backing 16,384-entry `minor_corr` and `major_corr` tables plus `cont_corr2` (`ply-2`), raising the correction history clamp to `±420` half-cp (`+13.3 Elo`, `94.1% LOS`).
+  - Upgraded `king_in_danger()` with multi-attacker accumulation, broken pawn-shield penalties, and non-queen rook+minor attack detection, lazily cached per node and wired into Futility Pruning & LMP; added 1024-scale fractional LMR, Capture LMR + `cap_hist` in qsearch, 6-ply continuation history, and OCB+rooks (`3/4`) + wrong-colored rook-pawn (`1/16`) endgame scaling (`+18.0 Elo`, `98.7% LOS`).
+- **Verified Strength:**
+  - **vs. Marty v1 PGO (`400 games`, `8+0.08`, 1T, 64 MB, book-off):** **+346.12 ± 40.79 Elo** (`nElo +528.31`, **100.00% LOS**, `352.0/400 = 88.0%`, `+315 =74 -11`, `Ptnml: [0, 4, 13, 58, 125]` — zero 0–2 pair losses).
+  - **vs. Maverick NNUE (`100 games`, `20+0.2`, 1T, 128 MB, exact v1 match openings):** Improved from Marty v1's `25.0/100 (+0 =50 -50, −190.8 Elo)` to **`40.5/100 (+4 =73 -23, −66.8 ± 33.1 Elo)`** — **+124.0 Elo** real-world gain, cutting losses by 54% and scoring Marty's first wins (including a win with Black and a 2–0 pair sweep).
 
 ---
 

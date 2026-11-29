@@ -88,12 +88,39 @@ int evaluate(const Board *b, const EngineSettings *cfg) {
                 };
                 score += (hce_compute(b, cfg) - hce_compute(b, &def_cfg)) / 2;
             }
-            /* Drawish endgame scaling: pure Opposite-Colored Bishops and pawnless small-advantage endings */
-            if (b->w_mat == 700 && b->b_mat == 700 && b->piece_counts[WB] == 1 && b->piece_counts[BB] == 1) {
+            /* Drawish endgame scaling: Opposite-Colored Bishops, wrong-colored rook pawn, and pawnless small-advantage endings */
+            if (b->piece_counts[WB] == 1 && b->piece_counts[BB] == 1 &&
+                b->piece_counts[WQ] == 0 && b->piece_counts[BQ] == 0 &&
+                b->piece_counts[WN] == 0 && b->piece_counts[BN] == 0) {
                 bool w_dark = (b->bb[WB] & DARK_SQ_BB) != 0;
                 bool b_dark = (b->bb[BB] & DARK_SQ_BB) != 0;
                 if (w_dark != b_dark) {
-                    score = (score * 5) / 8;
+                    if (b->piece_counts[WR] == 0 && b->piece_counts[BR] == 0) {
+                        score = (score * 5) / 8;
+                    } else if (b->piece_counts[WR] == 1 && b->piece_counts[BR] == 1) {
+                        score = (score * 3) / 4;
+                    }
+                }
+            } else if (b->total_pawns == 1) {
+                /* Wrong-colored rook pawn KBP vs K */
+                if (b->piece_counts[WB] == 1 && b->w_mat == 700 && b->b_mat == 0 && b->piece_counts[WP] == 1) {
+                    int psq = ctz64(b->bb[WP]);
+                    int pf = psq & 7;
+                    if (pf == 0 || pf == 7) {
+                        int promo_sq = (pf == 0) ? 56 : 63;
+                        bool b_dark = (b->bb[WB] & DARK_SQ_BB) != 0;
+                        bool p_dark = ((1ULL << promo_sq) & DARK_SQ_BB) != 0;
+                        if (b_dark != p_dark && BB_CHEBY_DIST[b->bk_sq][promo_sq] <= 1) score /= 16;
+                    }
+                } else if (b->piece_counts[BB] == 1 && b->b_mat == 700 && b->w_mat == 0 && b->piece_counts[BP] == 1) {
+                    int psq = ctz64(b->bb[BP]);
+                    int pf = psq & 7;
+                    if (pf == 0 || pf == 7) {
+                        int promo_sq = (pf == 0) ? 0 : 7;
+                        bool b_dark = (b->bb[BB] & DARK_SQ_BB) != 0;
+                        bool p_dark = ((1ULL << promo_sq) & DARK_SQ_BB) != 0;
+                        if (b_dark != p_dark && BB_CHEBY_DIST[b->wk_sq][promo_sq] <= 1) score /= 16;
+                    }
                 }
             } else if (score != 0) {
                 int win_side = (score > 0) ? b->side : (b->side ^ 1);
