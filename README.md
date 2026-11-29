@@ -78,8 +78,9 @@ Download the ready-to-run package (`Marty_v2.1.zip` or `Marty_v2.1.tar.gz`) from
 | `marty_uci` | Linux x86 (32-bit) | Portable 32-bit ELF |
 | `marty_uci_x64.exe` | Windows x86-64 | AVX2 PE32+ console binary |
 | `marty_uci.exe` | Windows x86 (32-bit) | Portable 32-bit PE32 console binary |
-| `marty_uci_mac_arm64` | macOS Apple Silicon | Native `arm64` Mach-O |
+| `marty_uci_mac_arm64` | macOS Apple Silicon | Native `arm64` Mach-O; uses the shared AArch64 NEON NNUE path |
 | `marty_uci_mac_intel` | macOS Intel (x86-64) | AVX2 `x86_64` Mach-O |
+| `marty_uci_android_arm64_neon` | Android ARM64 (API 24+) | AArch64 PIE; ARMv8-A NEON NNUE path; built by `.github/workflows/android.yml` |
 
 ### Running in a Chess GUI
 1. Keep the executable in the same folder as `PRBOOK/`, `TB/`, and `SETTINGS.M80` (or configure `BookPath` and `TablebasePath` in your GUI's UCI options).
@@ -167,6 +168,10 @@ make macos      # -> marty_uci_mac_intel + marty_uci_mac_arm64
       uci.c board.c movegen.c eval.c hce_weights.c nnue.c nnue_embed.S tt.c book.c tb.c search.c tables.c bitboard.c
   ```
 - **Non-AVX2 CPUs:** Simply omit `-mavx2` (and `-mpopcnt` on very old hardware); `nnue.c` automatically falls back to portable scalar C11 code.
+
+### Android ARM64 (GitHub Actions)
+
+Run `.github/workflows/android.yml` with **Run workflow** to build `marty_uci_android_arm64_neon` using Android NDK r27c and API 24. The AArch64 NEON NNUE path is shared with the existing Apple Silicon `aarch64-macos` target; the AVX2 and portable scalar paths remain available for their existing targets. This model's 16-bit NNUE output layer is built for baseline NEON, not labeled as DotProd.
 
 ### Verifying Your Build
 Run from the `Marty/` root directory:

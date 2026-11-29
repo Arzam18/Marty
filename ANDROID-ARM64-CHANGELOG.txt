@@ -1,0 +1,22 @@
+Marty Android ARM64 NEON adaptation
+
+1. source/nnue.c
+   - Added AArch64 NEON vector add/sub kernels for incremental NNUE accumulator updates.
+   - Added an AArch64 NEON implementation of the SCReLU output projection.
+   - Retained the AVX2 path and the portable scalar fallback.
+   - The NEON output kernel follows the AVX2 16-bit multiply/widened pairwise accumulation semantics.
+
+2. .github/workflows/android.yml
+   - Added a manual and main-branch Android ARM64 build workflow.
+   - Uses Android NDK r27c, API 24, ARMv8-A NEON, and 16 KiB ELF load alignment.
+   - Downloads and validates the matching NNUE from the exact Marty v2.1 source commit because the supplied source archive omitted source/marty.nnue.
+   - Verifies AArch64 ELF type, Android linker, PT_LOAD alignment, dynamic dependencies, and NEON instructions.
+   - Uploads the engine binary only; the NNUE is embedded.
+
+3. ANDROID-ARM64-PORT.md
+   - Documents the shared Android/macOS AArch64 NEON path, build configuration, and validation limits.
+
+4. README.md
+   - Documents the Android ARM64 artifact and notes that Apple Silicon uses the same new AArch64 NEON source path.
+
+No search, move-generation, evaluation weights, tablebase, opening-book, UCI behavior, or tuning logic was intentionally changed.
