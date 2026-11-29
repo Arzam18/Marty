@@ -1,0 +1,183 @@
+name: Marty Android ARM64 NEON
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'source/**'
+      - '.github/workflows/android.yml'
+      - 'README.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marty-android-arm64-neon-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ANDROID_NDK_VERSION: '27.2.12479018'
+  ANDROID_API: '24'
+  MARTY_SOURCE_COMMIT: 'b552c69a9816405fb61a87ca500735f9b6746b61'
+
+jobs:
+  build-android-arm64:
+    name: Build Android ARM64 NEON
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Marty source
+        uses: actions/checkout@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK r27c
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK path was not provided}}"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "ndk;${ANDROID_NDK_VERSION}"
+          NDK_ROOT="${SDK_ROOT}/ndk/${ANDROID_NDK_VERSION}"
+          test -x "${NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${ANDROID_API}-clang"
+          echo "ANDROID_NDK_HOME=${NDK_ROOT}" >> "${GITHUB_ENV}"
+
+      - name: Download and validate the matching embedded NNUE
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p source
+          NETWORK_URL="https://raw.githubusercontent.com/tedsummers/Marty/${MARTY_SOURCE_COMMIT}/source/marty.nnue"
+          curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 \
+            "${NETWORK_URL}" -o source/marty.nnue
+
+          python3 - <<'PY'
+          import pathlib
+          import struct
+
+          path = pathlib.Path("source/marty.nnue")
+          blob = path.read_bytes()
+          if len(blob) < 40:
+              raise SystemExit("NNUE file is truncated: missing MTY2 header")
+          if blob[:4] != b"MTY2":
+              raise SystemExit("NNUE magic mismatch: expected MTY2")
+
+          version, buckets, inputs, hidden, out_buckets, qa, qb, psqt_q, _scale = struct.unpack(
+              "<9I", blob[4:40]
+          )
+          expected = (2, 10, 768, 512, 8, 255, 64, 1024)
+          actual = (version, buckets, inputs, hidden, out_buckets, qa, qb, psqt_q)
+          if actual != expected:
+              raise SystemExit(f"Unexpected NNUE dimensions/quantization: {actual}")
+
+          minimum_size = (
+              40
+              + 10 * 768 * 512 * 2
+              + 512 * 2
+              + 8 * 2 * 512 * 2
+              + 8 * 4
+              + 10 * 768 * 8 * 2
+          )
+          if len(blob) < minimum_size:
+              raise SystemExit(
+                  f"NNUE file is truncated: {len(blob)} bytes; expected at least {minimum_size}"
+              )
+          print(f"Validated Marty MTY2 NNUE: {len(blob)} bytes")
+          PY
+
+          sha256sum source/marty.nnue
+
+      - name: Verify Android ARM64 NEON compiler target
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOOLCHAIN="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CC="${TOOLCHAIN}/aarch64-linux-android${ANDROID_API}-clang"
+          MACROS="$(printf '' | "${CC}" -march=armv8-a+simd -dM -E -x c -)"
+          grep -q '^#define __aarch64__ 1$' <<< "${MACROS}"
+          grep -q '^#define __ARM_NEON 1$' <<< "${MACROS}"
+          echo "Compiler target: AArch64 Android API ${ANDROID_API} with ARMv8-A Advanced SIMD (NEON)"
+          "${CC}" --version | head -n 1
+
+      - name: Build Marty Android ARM64 NEON
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOOLCHAIN="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CC="${TOOLCHAIN}/aarch64-linux-android${ANDROID_API}-clang"
+          cd source
+
+          "${CC}" \
+            -O3 -DNDEBUG -std=c11 \
+            -march=armv8-a+simd -mtune=cortex-a76 \
+            -fPIE -pthread \
+            -Wall -Wextra -Wno-unused-parameter \
+            -Wl,-z,max-page-size=16384 \
+            -Wl,-z,common-page-size=16384 \
+            -pie \
+            -o ../marty_uci_android_arm64_neon \
+            uci.c board.c movegen.c eval.c hce_weights.c nnue.c \
+            nnue_embed.S tt.c book.c tb.c search.c tables.c bitboard.c
+
+      - name: Verify Android ELF and NEON instructions
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOOLCHAIN="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          READELF="${TOOLCHAIN}/llvm-readelf"
+          OBJDUMP="${TOOLCHAIN}/llvm-objdump"
+          BIN="marty_uci_android_arm64_neon"
+
+          file "${BIN}"
+          "${READELF}" -h "${BIN}" | tee elf-header.txt
+          grep -q 'AArch64' elf-header.txt
+          grep -Eq 'Type:[[:space:]]+DYN' elf-header.txt
+
+          "${READELF}" -lW "${BIN}" | tee elf-program-headers.txt
+          grep -Fq '/system/bin/linker64' elf-program-headers.txt
+          export READELF
+          python3 - <<'PY'
+          import os
+          import subprocess
+
+          output = subprocess.check_output(
+              [
+                  os.environ["READELF"],
+                  "-lW",
+                  "marty_uci_android_arm64_neon",
+              ],
+              text=True,
+          )
+          loads = [line.split() for line in output.splitlines() if line.lstrip().startswith("LOAD ")]
+          if not loads:
+              raise SystemExit("No PT_LOAD segments found")
+          bad = [parts[-1] for parts in loads if int(parts[-1], 16) < 0x4000]
+          if bad:
+              raise SystemExit(f"PT_LOAD alignment below 16 KiB: {bad}")
+          print(f"Verified {len(loads)} PT_LOAD segments use at least 16 KiB alignment")
+          PY
+
+          "${READELF}" -d "${BIN}" | tee elf-dynamic.txt
+          if grep -Eiq 'libc\+\+_shared|libstdc\+\+' elf-dynamic.txt; then
+            echo "Unexpected C++ runtime dependency in this C11 engine" >&2
+            exit 1
+          fi
+
+          "${OBJDUMP}" -d "${BIN}" > disassembly.txt
+          if ! grep -Eiq '\b(add|sub|mul|smin|smax|smull|smull2|addv)[[:space:]]+v[0-9]+' disassembly.txt; then
+            echo "No expected AArch64 Advanced SIMD instructions found" >&2
+            exit 1
+          fi
+          echo "Verified AArch64 NEON SIMD instructions in the engine binary"
+
+      - name: Upload engine-only artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Marty-Android-ARM64-NEON
+          path: marty_uci_android_arm64_neon
+          if-no-files-found: error
+          retention-days: 30
