@@ -7,6 +7,9 @@
 
 #if defined(__AVX2__)
 #include <immintrin.h>
+#elif defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64)
+#include <arm_neon.h>
+#define MARTY_NNUE_NEON 1
 #endif
 
 /* 10-bucket horizontal-mirrored king map (files e..h mirrored to d..a) */
@@ -161,6 +164,12 @@ static inline void vec_add(int16_t *acc, const int16_t *w) {
         __m256i d = _mm256_loadu_si256((const __m256i *)(w + i));
         _mm256_storeu_si256((__m256i *)(acc + i), _mm256_add_epi16(x, d));
     }
+#elif defined(MARTY_NNUE_NEON)
+    for (int i = 0; i < NNUE_H; i += 8) {
+        int16x8_t a = vld1q_s16(acc + i);
+        int16x8_t b = vld1q_s16(w + i);
+        vst1q_s16(acc + i, vaddq_s16(a, b));
+    }
 #else
     for (int i = 0; i < NNUE_H; i++) acc[i] = (int16_t)(acc[i] + w[i]);
 #endif
@@ -172,6 +181,12 @@ static inline void vec_sub(int16_t *acc, const int16_t *w) {
         __m256i x = _mm256_loadu_si256((const __m256i *)(acc + i));
         __m256i d = _mm256_loadu_si256((const __m256i *)(w + i));
         _mm256_storeu_si256((__m256i *)(acc + i), _mm256_sub_epi16(x, d));
+    }
+#elif defined(MARTY_NNUE_NEON)
+    for (int i = 0; i < NNUE_H; i += 8) {
+        int16x8_t a = vld1q_s16(acc + i);
+        int16x8_t b = vld1q_s16(w + i);
+        vst1q_s16(acc + i, vsubq_s16(a, b));
     }
 #else
     for (int i = 0; i < NNUE_H; i++) acc[i] = (int16_t)(acc[i] - w[i]);
@@ -185,6 +200,13 @@ static inline void vec_sub1_add1(int16_t *dst, const int16_t *src, const int16_t
         x = _mm256_sub_epi16(x, _mm256_loadu_si256((const __m256i *)(sw + i)));
         x = _mm256_add_epi16(x, _mm256_loadu_si256((const __m256i *)(aw + i)));
         _mm256_storeu_si256((__m256i *)(dst + i), x);
+    }
+#elif defined(MARTY_NNUE_NEON)
+    for (int i = 0; i < NNUE_H; i += 8) {
+        int16x8_t x = vld1q_s16(src + i);
+        x = vsubq_s16(x, vld1q_s16(sw + i));
+        x = vaddq_s16(x, vld1q_s16(aw + i));
+        vst1q_s16(dst + i, x);
     }
 #else
     for (int i = 0; i < NNUE_H; i++) dst[i] = (int16_t)(src[i] - sw[i] + aw[i]);
@@ -200,6 +222,14 @@ static inline void vec_sub2_add1(int16_t *dst, const int16_t *src, const int16_t
         x = _mm256_add_epi16(x, _mm256_loadu_si256((const __m256i *)(a1 + i)));
         _mm256_storeu_si256((__m256i *)(dst + i), x);
     }
+#elif defined(MARTY_NNUE_NEON)
+    for (int i = 0; i < NNUE_H; i += 8) {
+        int16x8_t x = vld1q_s16(src + i);
+        x = vsubq_s16(x, vld1q_s16(s1 + i));
+        x = vsubq_s16(x, vld1q_s16(s2 + i));
+        x = vaddq_s16(x, vld1q_s16(a1 + i));
+        vst1q_s16(dst + i, x);
+    }
 #else
     for (int i = 0; i < NNUE_H; i++) dst[i] = (int16_t)(src[i] - s1[i] - s2[i] + a1[i]);
 #endif
@@ -214,6 +244,15 @@ static inline void vec_sub2_add2(int16_t *dst, const int16_t *src, const int16_t
         x = _mm256_add_epi16(x, _mm256_loadu_si256((const __m256i *)(a1 + i)));
         x = _mm256_add_epi16(x, _mm256_loadu_si256((const __m256i *)(a2 + i)));
         _mm256_storeu_si256((__m256i *)(dst + i), x);
+    }
+#elif defined(MARTY_NNUE_NEON)
+    for (int i = 0; i < NNUE_H; i += 8) {
+        int16x8_t x = vld1q_s16(src + i);
+        x = vsubq_s16(x, vld1q_s16(s1 + i));
+        x = vsubq_s16(x, vld1q_s16(s2 + i));
+        x = vaddq_s16(x, vld1q_s16(a1 + i));
+        x = vaddq_s16(x, vld1q_s16(a2 + i));
+        vst1q_s16(dst + i, x);
     }
 #else
     for (int i = 0; i < NNUE_H; i++) dst[i] = (int16_t)(src[i] - s1[i] - s2[i] + a1[i] + a2[i]);
@@ -424,6 +463,32 @@ int nnue_evaluate(const Board *b) {
     s4 = _mm_add_epi32(s4, _mm_shuffle_epi32(s4, _MM_SHUFFLE(1, 0, 3, 2)));
     s4 = _mm_add_epi32(s4, _mm_shuffle_epi32(s4, _MM_SHUFFLE(2, 3, 0, 1)));
     sum = _mm_cvtsi128_si32(s4);
+#elif defined(MARTY_NNUE_NEON)
+    /*
+     * Match AVX2's mullo_epi16 + madd_epi16 exactly: the first multiply
+     * wraps to signed 16-bit, then adjacent signed products are accumulated
+     * into 32-bit lanes. NEON is shared by Android, Apple Silicon and other
+     * AArch64 targets; no DotProd assumption is required for this int16 net.
+     */
+    const int16x8_t v_zero = vdupq_n_s16(0);
+    const int16x8_t v_qa = vdupq_n_s16(NNUE_QA);
+    int32x4_t v_sum = vdupq_n_s32(0);
+    for (int i = 0; i < NNUE_H; i += 8) {
+        int16x8_t a0 = vld1q_s16(stm + i);
+        int16x8_t c0 = vmaxq_s16(v_zero, vminq_s16(a0, v_qa));
+        int16x8_t p0 = vmulq_s16(c0, vld1q_s16(w0 + i));
+        int32x4_t p0_lo = vmull_s16(vget_low_s16(p0), vget_low_s16(c0));
+        int32x4_t p0_hi = vmull_s16(vget_high_s16(p0), vget_high_s16(c0));
+        v_sum = vaddq_s32(v_sum, vpaddq_s32(p0_lo, p0_hi));
+
+        int16x8_t a1 = vld1q_s16(nstm + i);
+        int16x8_t c1 = vmaxq_s16(v_zero, vminq_s16(a1, v_qa));
+        int16x8_t p1 = vmulq_s16(c1, vld1q_s16(w1 + i));
+        int32x4_t p1_lo = vmull_s16(vget_low_s16(p1), vget_low_s16(c1));
+        int32x4_t p1_hi = vmull_s16(vget_high_s16(p1), vget_high_s16(c1));
+        v_sum = vaddq_s32(v_sum, vpaddq_s32(p1_lo, p1_hi));
+    }
+    sum = vaddvq_s32(v_sum);
 #else
     for (int i = 0; i < NNUE_H; i++) {
         int32_t c0 = stm[i];
