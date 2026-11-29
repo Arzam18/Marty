@@ -1,6 +1,17 @@
-# Marty v2 — What's New & Changed vs. Original M-Chess Professional 8.0 (1998)
+# Marty v2.1 — What's New & Changed vs. Original M-Chess Professional 8.0 (1998)
 
-**Marty v2** *(Ted Summers — MChess 8 Gemini A.I. Mod)* is a native, modernized UCI engine derived from Marty Hirsch's 1998 DOS engine (**M-Chess Professional 8.0 / `MCP8.EXE`**). It preserves the chess character, opening book, and endgame tablebases of the original while upgrading the architecture, search, NNUE evaluation, and platform support.
+**Marty v2.1** *(Ted Summers — MChess 8 Gemini A.I. Mod)* is a native, modernized UCI engine derived from Marty Hirsch's 1998 DOS engine (**M-Chess Professional 8.0 / `MCP8.EXE`**). It preserves the chess character, opening book, and endgame tablebases of the original while upgrading the architecture, search, NNUE evaluation, fortress detection, and platform support.
+
+---
+
+### 9. Marty v2.1 — Topological Fortress Detection & Optional `FortressMode` UCI Switch
+- **Fast `O(1)` Bitboard Topological Pawn-Barrier Fortress Scaler (`eval.c`):** Added an 8-step bitboard flood-fill (guarded by `popcnt64(ram) >= 3`, ~0 NPS overhead in open positions) checking whether the winning side's heavy pieces and king are topologically sealed behind an unbroken pawn + pawn-attack wall with no knights, no pawn breaks, no unblocked passed pawns, and single-color or zero winning bishops (`score /= 24`, clamped `±70` half-cp).
+- **Generalized Endgame Scalers & Smooth 50-Move Damping (`eval.c`, `search.c`):** Generalized wrong-colored rook-pawn scaling to multi-pawn `a`/`h`-file formations, tightened locked opposite-colored bishops (`3/8`), replaced the abrupt `halfmove >= 40` cliff with smooth damping starting at `halfmove >= 32` down to ~8% at ply 99, lowered TT cutoff guard to `halfmove < 84`, and enabled NMP verification for `total_pieces <= 10` endgames (Elo-neutral in 400-game `8+0.08` PGO verification vs. v2.0).
+- **Optional `FortressMode` UCI Option (`marty.h`, `uci.c`, `eval.c`, `search.c`):** Added `FortressMode` (`default false`) unlocking aggressive Crystal-style fortress, stalemate, zugzwang, and shuffling heuristics (low-king-mobility pruning guards, locked-pawn RFP/Futility/LMP/LMR relaxation, early `halfmove >= 12` damping, `TT < 60`, and `Q vs R+minor` locked fortress scaling) without impacting default tournament strength.
+- **Fortress EPD Benchmark (`69 positions`, `500 ms/pos`, PGO):**
+  - **v2.0 baseline:** `16/69` (`23.2%`) `bm` solved, `9/69` `|eval| ≤ 50 cp`, `4/69` (`5.8%`) both `bm` + draw eval (`≤ 75 cp`), mean `|eval| = 286.4 cp`.
+  - **v2.1 default (`FortressMode=false`):** **`20/69` (`29.0%`)** `bm` solved, **`15/69`** `|eval| ≤ 50 cp`, **`9/69` (`13.0%`)** both `bm` + draw eval (`2.25×`), mean `|eval| = 226.7 cp`.
+  - **v2.1 analysis (`FortressMode=true`):** **`25/69` (`36.2%`)** `bm` solved (**+56%**), **`16/69`** `|eval| ≤ 50 cp`, **`13/69` (`18.8%`)** both `bm` + draw eval (**`3.25×`**), mean `|eval| = 209.5 cp`.
 
 ---
 

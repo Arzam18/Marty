@@ -1,5 +1,5 @@
-Marty v2 (Standalone UCI Package)
-=================================
+Marty v2.1 (Standalone UCI Package)
+===================================
 Author: Ted Summers (MChess 8 Gemini A.I. Mod)
 
 Contents:
@@ -29,4 +29,5 @@ UCI Options:
   PawnStructure (0..8), PassedPawns (0..8), RandomLimit (0..100, default 0),
   Contempt (-200..200), NullMove (true/false), Extensions (true/false),
   Ponder (true/false, default true), ClassicStyle (true/false, default false),
-  UseNNUE (true/false, default true), EvalFile (default <embedded>)
+  UseNNUE (true/false, default true), EvalFile (default <embedded>),
+  FortressMode (true/false, default false)

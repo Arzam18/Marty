@@ -2,7 +2,7 @@
   <img src="assets/marty-logo.png" alt="Marty Chess Engine Tribute Logo" width="420">
 </p>
 
-<h1 align="center">Marty v2</h1>
+<h1 align="center">Marty v2.1</h1>
 
 <p align="center">
   <strong>Native Cross-Platform UCI Chess Engine &bull; A Modern Tribute to M-Chess Professional 8.0 (1998)</strong><br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/tedsummers/Marty/releases/tag/v2">Download Marty v2 Release Packages</a> &bull;
+  <a href="https://github.com/tedsummers/Marty/releases/tag/v2.1">Download Marty v2.1 Release Packages</a> &bull;
   <a href="MANUAL.md">User Manual</a> &bull;
   <a href="WHATS_NEW.md">Changelog</a>
 </p>
@@ -29,7 +29,7 @@
 - **Standalone 10-King-Bucket `H=512` SCReLU NNUE (`UseNNUE=true`, default):** Factorized `(768×10 → 512)×2 → 8` SCReLU neural network trained on **33.98M Stockfish-labeled quiet positions**, with horizontal king mirroring, a factorized king-bucketed `10×768×8` PSQT skip-connection, **lazy accumulator updates**, per-thread Finny Tables, and AVX2 SIMD acceleration (with portable scalar fallback). Runs at **~2.5–3.0M nps** single-threaded and **~9.5M+ nps** on 4 threads. Supports loading custom `MTY2` nets via `EvalFile`.
 - **Texel-Tuned Classical HCE (`UseNNUE=false`):** Full tapered middlegame/endgame handcrafted evaluation (532 features) with a lockless thread-local Pawn Hash Table, keeping all **6 original personality sliders** (`Aggression`, `Mobility`, `Centrality`, `KingPlacement`, `PawnStructure`, `PassedPawns`) active.
 - **Classic 1998 Style (`ClassicStyle=true`):** Dials back modern search pruning and NNUE evaluation to recapture the classic 1990s M-Chess playing character.
-- **Endgame Scaling:** Automatic drawish endgame scaling for pure opposite-colored bishops (`5/8`), OCB + rooks (`3/4`), wrong-colored rook pawns (`1/16`), pawnless small-advantage endings (`1/4`), and 50-move rule damping.
+- **Endgame Scaling & Fortress Detection:** Fast `O(1)` bitboard topological pawn-barrier flood-fill fortress detector, generalized wrong-colored rook pawn scaling, locked opposite-colored bishops (`3/8` / `5/8` / `3/4` with rooks), pawnless small-advantage endings (`1/4`), smooth 50-move rule damping (`halfmove >= 32`), and an optional **`FortressMode=true`** UCI analysis switch (`25/69` solved on the 69-position fortress test suite vs. `16/69` in v2.0).
 
 ### Search Architecture
 - **64-Bit Magic Bitboard Core:** `O(1)` sliding piece attacks, `popcnt` evaluation, 64-bit Zobrist hashing, and full X-ray bitboard Static Exchange Evaluation (SEE).
@@ -70,7 +70,7 @@
 
 ## Prebuilt Binaries & Quick Start
 
-Download the ready-to-run package (`Marty_v2.zip` or `Marty_v2.tar.gz`) from the **[Releases](https://github.com/tedsummers/Marty/releases/tag/v2)** page, or clone this repository directly.
+Download the ready-to-run package (`Marty_v2.1.zip` or `Marty_v2.1.tar.gz`) from the **[Releases](https://github.com/tedsummers/Marty/releases/tag/v2.1)** page, or clone this repository directly.
 
 | Binary | Platform | Notes |
 | :--- | :--- | :--- |
@@ -106,6 +106,7 @@ Download the ready-to-run package (`Marty_v2.zip` or `Marty_v2.tar.gz`) from the
 | `TablebasePath` | `string` | `TB` | Path | Folder containing `.TBW`/`.TBB` files |
 | `UseNNUE` | `check` | `true` | `true`/`false` | Use embedded NNUE (`false` = Texel HCE) |
 | `EvalFile` | `string` | `<embedded>` | Path | Load an external `MTY2` `.nnue` network file |
+| `FortressMode` | `check` | `false` | `true`/`false` | Deeper fortress, stalemate & zugzwang analysis heuristics |
 | `ClassicStyle` | `check` | `false` | `true`/`false` | 1998 M-Chess style mode |
 | `Ponder` | `check` | `true` | `true`/`false` | Think on opponent's time |
 | `NullMove` | `check` | `true` | `true`/`false` | Enable/disable null-move pruning |

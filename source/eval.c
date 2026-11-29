@@ -71,6 +71,192 @@ static const int king_eg_psqt[8][8] = {
 
 static const int passed_bonus[8] = { 0, 15, 25, 45, 75, 120, 180, 0 };
 
+static inline uint8_t occupied_files_mask(uint64_t bb) {
+    bb |= bb >> 32;
+    bb |= bb >> 16;
+    bb |= bb >> 8;
+    return (uint8_t)(bb & 0xFFU);
+}
+
+static int scale_nnue_endgame(const Board *b, int score, bool fortress_mode) {
+    if (score == 0) return 0;
+
+    int win_side = (score > 0) ? b->side : (b->side ^ 1);
+    int def_side = win_side ^ 1;
+    int win_mat  = (win_side == WHITE) ? b->w_mat : b->b_mat;
+    int def_mat  = (win_side == WHITE) ? b->b_mat : b->w_mat;
+    int win_p_cnt = (win_side == WHITE) ? b->piece_counts[WP] : b->piece_counts[BP];
+
+    /* 1. Opposite-Colored Bishops (pure or with rooks) */
+    if (b->piece_counts[WB] == 1 && b->piece_counts[BB] == 1 &&
+        b->piece_counts[WQ] == 0 && b->piece_counts[BQ] == 0 &&
+        b->piece_counts[WN] == 0 && b->piece_counts[BN] == 0) {
+        bool w_dark = (b->bb[WB] & DARK_SQ_BB) != 0;
+        bool b_dark = (b->bb[BB] & DARK_SQ_BB) != 0;
+        if (w_dark != b_dark) {
+            if (b->piece_counts[WR] == 0 && b->piece_counts[BR] == 0) {
+                uint64_t ram = b->bb[WP] & (b->bb[BP] >> 8);
+                score = (popcnt64(ram) >= 3) ? ((score * 3) / 8) : ((score * 5) / 8);
+            } else if (b->piece_counts[WR] == 1 && b->piece_counts[BR] == 1) {
+                score = (score * 3) / 4;
+            }
+        }
+    }
+
+    /* 2. Generalized wrong-colored rook pawn(s): all winning pawns on a-file or h-file */
+    if (win_p_cnt >= 1 && def_mat == 0 && win_mat == 700 &&
+        ((win_side == WHITE && b->piece_counts[WB] == 1) ||
+         (win_side == BLACK && b->piece_counts[BB] == 1))) {
+        uint64_t wp_bb = (win_side == WHITE) ? b->bb[WP] : b->bb[BP];
+        uint64_t wb_bb = (win_side == WHITE) ? b->bb[WB] : b->bb[BB];
+        int def_k = (def_side == WHITE) ? b->wk_sq : b->bk_sq;
+        int promo_sq = -1;
+        if ((wp_bb & ~BB_FILE_MASK[0]) == 0) promo_sq = (win_side == WHITE) ? 56 : 0;
+        else if ((wp_bb & ~BB_FILE_MASK[7]) == 0) promo_sq = (win_side == WHITE) ? 63 : 7;
+        if (promo_sq >= 0) {
+            bool b_dark = (wb_bb & DARK_SQ_BB) != 0;
+            bool p_dark = ((1ULL << promo_sq) & DARK_SQ_BB) != 0;
+            if (b_dark != p_dark && BB_CHEBY_DIST[def_k][promo_sq] <= 1) {
+                score /= 16;
+            }
+        }
+    }
+
+    /* 3. Pawnless small-advantage endings */
+    if (win_p_cnt == 0) {
+        if (win_mat - def_mat <= 700) {
+            score /= 4;
+        }
+    }
+
+    /* 4. Topological Pawn-Barrier & Locked-Wall Fortress Scaler
+     * Fast exit (<2 ns) unless at least 3 rammed pawn pairs exist.
+     * Checks whether the winning side's heavy pieces & king are topologically
+     * disconnected from the defending king's region by an unbroken pawn+pawn-attack wall.
+     */
+    uint64_t wp = b->bb[WP];
+    uint64_t bp = b->bb[BP];
+    uint64_t ram = wp & (bp >> 8);
+    int ram_cnt = popcnt64(ram);
+    if (ram_cnt >= 3) {
+        int win_n = (win_side == WHITE) ? b->piece_counts[WN] : b->piece_counts[BN];
+        if (win_n == 0) {
+            uint64_t occ_p = wp | bp;
+            uint64_t occ_all = b->occ[2];
+            uint64_t wpa = all_pawn_atk(wp, WHITE);
+            uint64_t bpa = all_pawn_atk(bp, BLACK);
+            uint64_t w_step = (wp << 8) & ~occ_all;
+            uint64_t b_step = (bp >> 8) & ~occ_all;
+
+            bool win_has_break = (win_side == WHITE)
+                ? (((wpa & bp) != 0) || ((all_pawn_atk(w_step, WHITE) & bp) != 0))
+                : (((bpa & wp) != 0) || ((all_pawn_atk(b_step, BLACK) & wp) != 0));
+
+            /* Check if winning side has any unblocked passed pawn that can advance */
+            bool win_has_passer = false;
+            uint64_t win_p_bb = (win_side == WHITE) ? wp : bp;
+            uint64_t def_p_bb = (win_side == WHITE) ? bp : wp;
+            uint64_t tmp_p = win_p_bb;
+            while (tmp_p) {
+                int sq = pop_lsb(&tmp_p);
+                if ((def_p_bb & BB_PASSED_MASK[win_side][sq]) == 0) {
+                    int ahead = (win_side == WHITE) ? (sq + 8) : (sq - 8);
+                    if (ahead >= 0 && ahead < 64 && b->squares[ahead] == EMPTY) {
+                        win_has_passer = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!win_has_break && !win_has_passer) {
+                uint64_t def_pa = (def_side == WHITE) ? wpa : bpa;
+                /* Barrier = all pawns + squares controlled by defending pawns */
+                uint64_t passable = ~(occ_p | def_pa);
+                uint64_t win_heavy = (win_side == WHITE)
+                    ? (b->bb[WQ] | b->bb[WR])
+                    : (b->bb[BQ] | b->bb[BR]);
+                int win_k = (win_side == WHITE) ? b->wk_sq : b->bk_sq;
+                int def_k = (def_side == WHITE) ? b->wk_sq : b->bk_sq;
+
+                uint64_t reach = win_heavy | (1ULL << win_k);
+                for (int it = 0; it < 8; it++) {
+                    uint64_t e = reach | ((reach & ~BB_FILE_MASK[7]) << 1) | ((reach & ~BB_FILE_MASK[0]) >> 1);
+                    uint64_t next = reach | ((e | (e << 8) | (e >> 8)) & passable);
+                    if (next == reach) break;
+                    reach = next;
+                }
+
+                uint64_t def_zone = BB_KING_ATK[def_k] | (1ULL << def_k);
+                uint64_t win_b_bb = (win_side == WHITE) ? b->bb[WB] : b->bb[BB];
+                bool b_dark  = (win_b_bb & DARK_SQ_BB) != 0;
+                bool b_light = (win_b_bb & ~DARK_SQ_BB) != 0;
+                bool single_color_b = !(b_dark && b_light);
+
+                if ((reach & def_zone) == 0 && single_color_b) {
+                    /* Winning king & heavy pieces are topologically sealed behind the pawn wall! */
+                    if (!b_dark && !b_light) {
+                        score /= 24;
+                        if (score > 70) score = 70;
+                        if (score < -70) score = -70;
+                    } else {
+                        uint64_t b_col_mask = b_dark ? DARK_SQ_BB : ~DARK_SQ_BB;
+                        uint64_t safe_k_sq = def_zone & ~b_col_mask & ~b->occ[def_side];
+                        if (safe_k_sq != 0) {
+                            score /= 24;
+                            if (score > 70) score = 70;
+                            if (score < -70) score = -70;
+                        } else {
+                            score /= 4;
+                        }
+                    }
+                } else if (fortress_mode && ram_cnt >= 5) {
+                    uint8_t any_files = occupied_files_mask(wp | bp);
+                    if (any_files == 0xFFU) {
+                        score = (b->halfmove >= 12) ? (score / 8) : (score / 4);
+                    }
+                }
+            }
+        } else if (fortress_mode && win_n == 1 && ram_cnt >= 4 && b->halfmove >= 10) {
+            uint64_t occ_all = b->occ[2];
+            uint64_t wpa = all_pawn_atk(wp, WHITE);
+            uint64_t bpa = all_pawn_atk(bp, BLACK);
+            uint64_t w_step = (wp << 8) & ~occ_all;
+            uint64_t b_step = (bp >> 8) & ~occ_all;
+            bool win_has_break = (win_side == WHITE)
+                ? (((wpa & bp) != 0) || ((all_pawn_atk(w_step, WHITE) & bp) != 0))
+                : (((bpa & wp) != 0) || ((all_pawn_atk(b_step, BLACK) & wp) != 0));
+            if (!win_has_break) {
+                score = (score * 5) / 8;
+            }
+        }
+        if (fortress_mode && b->halfmove >= 8) {
+            int win_q = (win_side == WHITE) ? b->piece_counts[WQ] : b->piece_counts[BQ];
+            int win_r = (win_side == WHITE) ? b->piece_counts[WR] : b->piece_counts[BR];
+            int def_r = (def_side == WHITE) ? b->piece_counts[WR] : b->piece_counts[BR];
+            int def_m = (def_side == WHITE) ? (b->piece_counts[WB] + b->piece_counts[WN])
+                                            : (b->piece_counts[BB] + b->piece_counts[BN]);
+            if (win_q == 1 && win_r == 0 && def_r >= 1 && def_m >= 1) {
+                score = (score * 3) / 8;
+            }
+        }
+    }
+
+    /* 5. Smooth 50-move rule damping (earlier & steeper in FortressMode) */
+    if (fortress_mode) {
+        if (b->halfmove >= 12) {
+            int scale_hm = 104 - b->halfmove;
+            if (scale_hm < 6) scale_hm = 6;
+            score = (score * scale_hm) / 92;
+        }
+    } else if (b->halfmove >= 32) {
+        int scale_hm = 106 - b->halfmove;
+        if (scale_hm < 6) scale_hm = 6;
+        score = (score * scale_hm) / 74;
+    }
+
+    return score;
+}
+
 int evaluate(const Board *b, const EngineSettings *cfg) {
     if (!cfg->classic_style) {
         if (cfg->use_nnue) {
@@ -88,54 +274,7 @@ int evaluate(const Board *b, const EngineSettings *cfg) {
                 };
                 score += (hce_compute(b, cfg) - hce_compute(b, &def_cfg)) / 2;
             }
-            /* Drawish endgame scaling: Opposite-Colored Bishops, wrong-colored rook pawn, and pawnless small-advantage endings */
-            if (b->piece_counts[WB] == 1 && b->piece_counts[BB] == 1 &&
-                b->piece_counts[WQ] == 0 && b->piece_counts[BQ] == 0 &&
-                b->piece_counts[WN] == 0 && b->piece_counts[BN] == 0) {
-                bool w_dark = (b->bb[WB] & DARK_SQ_BB) != 0;
-                bool b_dark = (b->bb[BB] & DARK_SQ_BB) != 0;
-                if (w_dark != b_dark) {
-                    if (b->piece_counts[WR] == 0 && b->piece_counts[BR] == 0) {
-                        score = (score * 5) / 8;
-                    } else if (b->piece_counts[WR] == 1 && b->piece_counts[BR] == 1) {
-                        score = (score * 3) / 4;
-                    }
-                }
-            } else if (b->total_pawns == 1) {
-                /* Wrong-colored rook pawn KBP vs K */
-                if (b->piece_counts[WB] == 1 && b->w_mat == 700 && b->b_mat == 0 && b->piece_counts[WP] == 1) {
-                    int psq = ctz64(b->bb[WP]);
-                    int pf = psq & 7;
-                    if (pf == 0 || pf == 7) {
-                        int promo_sq = (pf == 0) ? 56 : 63;
-                        bool b_dark = (b->bb[WB] & DARK_SQ_BB) != 0;
-                        bool p_dark = ((1ULL << promo_sq) & DARK_SQ_BB) != 0;
-                        if (b_dark != p_dark && BB_CHEBY_DIST[b->bk_sq][promo_sq] <= 1) score /= 16;
-                    }
-                } else if (b->piece_counts[BB] == 1 && b->b_mat == 700 && b->w_mat == 0 && b->piece_counts[BP] == 1) {
-                    int psq = ctz64(b->bb[BP]);
-                    int pf = psq & 7;
-                    if (pf == 0 || pf == 7) {
-                        int promo_sq = (pf == 0) ? 0 : 7;
-                        bool b_dark = (b->bb[BB] & DARK_SQ_BB) != 0;
-                        bool p_dark = ((1ULL << promo_sq) & DARK_SQ_BB) != 0;
-                        if (b_dark != p_dark && BB_CHEBY_DIST[b->wk_sq][promo_sq] <= 1) score /= 16;
-                    }
-                }
-            } else if (score != 0) {
-                int win_side = (score > 0) ? b->side : (b->side ^ 1);
-                int win_pawns = (win_side == WHITE) ? b->piece_counts[WP] : b->piece_counts[BP];
-                if (win_pawns == 0) {
-                    int win_mat = (win_side == WHITE) ? b->w_mat : b->b_mat;
-                    int los_mat = (win_side == WHITE) ? b->b_mat : b->w_mat;
-                    if (win_mat - los_mat <= 700) {
-                        score /= 4;
-                    }
-                }
-            }
-            if (b->halfmove >= 40) {
-                score = (score * (140 - b->halfmove)) / 100;
-            }
+            score = scale_nnue_endgame(b, score, cfg->fortress_mode != 0);
             if (score > 16000) score = 16000;
             if (score < -16000) score = -16000;
             return score;

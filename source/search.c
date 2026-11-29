@@ -694,7 +694,8 @@ static int alphabeta(Board *b, const EngineSettings *cfg, SearchState *st, int d
     bool is_pv = (beta - alpha > 1);
     bool tt_hit = (!has_excl) && tt_probe(b, ply, &tt_score, &tt_depth, &tt_bound, &tt_move, &tt_was_pv);
     bool tt_pv = is_pv || (tt_hit && tt_was_pv);
-    if (tt_hit && ply > 0 && !is_pv && tt_depth >= depth && b->halfmove < 90) {
+    int tt_hm_lim = cfg->fortress_mode ? 60 : 84;
+    if (tt_hit && ply > 0 && !is_pv && tt_depth >= depth && b->halfmove < tt_hm_lim) {
         if (tt_bound == TT_EXACT || (tt_bound == TT_LOWER && tt_score >= beta) || (tt_bound == TT_UPPER && tt_score <= alpha)) {
             return tt_score;
         }
@@ -726,6 +727,17 @@ static int alphabeta(Board *b, const EngineSettings *cfg, SearchState *st, int d
             improving = (static_eval > st->eval_stack[ply - 4]);
     }
     bool can_prune = (!cfg->classic_style && !in_chk && !is_pv && !has_excl && own_mat > 0 && beta < MATE_SCORE - 500 && beta > -MATE_SCORE + 500);
+    bool fm_locked = false;
+    bool fm_low_k = false;
+    if (cfg->fortress_mode && !cfg->classic_style) {
+        int own_k = (b->side == WHITE) ? b->wk_sq : b->bk_sq;
+        int opp_k = (b->side == WHITE) ? b->bk_sq : b->wk_sq;
+        fm_locked = (b->total_pawns >= 5 && popcnt64(b->bb[WP] & (b->bb[BP] >> 8)) >= 3);
+        fm_low_k  = (b->total_pieces <= 18 &&
+                    (popcnt64(BB_KING_ATK[own_k] & ~b->occ[b->side]) <= 1 ||
+                     popcnt64(BB_KING_ATK[opp_k] & ~b->occ[b->side ^ 1]) <= 1));
+        if (fm_low_k) can_prune = false;
+    }
 
     /* Internal Iterative Reductions (IIR) */
     if (!cfg->classic_style && !has_excl && depth >= 4 && tt_move.piece_spec == 0) {
@@ -743,7 +755,7 @@ static int alphabeta(Board *b, const EngineSettings *cfg, SearchState *st, int d
             }
             int rfp_max_d = kdanger ? 5 : 8;
             if (depth <= rfp_max_d) {
-                int rfp_margin = (improving ? 115 : 170) * depth + (tt_pv ? 50 : 0) + (kdanger ? 110 * depth : 0);
+                int rfp_margin = (improving ? 115 : 170) * depth + (tt_pv ? 50 : 0) + (kdanger ? 110 * depth : 0) + (fm_locked ? 90 * depth : 0);
                 if (eval - rfp_margin >= beta) {
                     return eval - rfp_margin;
                 }
@@ -784,7 +796,8 @@ static int alphabeta(Board *b, const EngineSettings *cfg, SearchState *st, int d
             if (null_score >= MATE_SCORE - 500) null_score = beta;
             int ver_mat = cfg->classic_style ? 3600 : 1400;
             int mat_chk = cfg->classic_style ? (b->w_mat + b->b_mat) : own_mat;
-            bool need_ver = (depth >= 6 && mat_chk <= ver_mat) ||
+            bool need_ver = (depth >= 6 && (mat_chk <= ver_mat || (!cfg->classic_style && b->total_pieces <= 10))) ||
+                            (cfg->fortress_mode && depth >= 5 && (fm_low_k || fm_locked || b->total_pieces <= 12 || b->halfmove >= 14)) ||
                             (!cfg->classic_style && (depth >= 12 || (kdanger && depth >= 8)));
             if (need_ver) {
                 int ver = alphabeta(b, cfg, st, depth - 1 - R, beta - 1, beta, ply, false, false, false);
@@ -1110,7 +1123,7 @@ static int alphabeta(Board *b, const EngineSettings *cfg, SearchState *st, int d
                         kdanger = king_in_danger(b, b->side);
                         kdanger_cached = kdanger ? 1 : 0;
                     }
-                    if (!kdanger || legal_cnt > lmp_limit + lmp_limit / 2) {
+                    if ((!kdanger && !fm_locked) || legal_cnt > lmp_limit + lmp_limit / 2) {
                         skip_quiets = true;
                         continue;
                     }
@@ -1168,7 +1181,7 @@ static int alphabeta(Board *b, const EngineSettings *cfg, SearchState *st, int d
             if (fp_hist > 200) fp_hist = 200;
             if (fp_hist < -200) fp_hist = -200;
             int fp_max_d = kdanger ? 4 : 7;
-            int fp_margin = 190 + (kdanger ? 260 : 170) * lmr_depth + fp_hist;
+            int fp_margin = 190 + (kdanger ? 260 : 170) * lmr_depth + fp_hist + (fm_locked ? 120 * lmr_depth : 0);
             if (lmr_depth <= fp_max_d && eval + fp_margin <= alpha) {
                 unmake_move(b, m);
                 continue;
@@ -1199,6 +1212,7 @@ static int alphabeta(Board *b, const EngineSettings *cfg, SearchState *st, int d
                     if (tt_is_cap) r += 900;
                     if (gives_chk) r -= 1024;
                     if (is_killer) r -= 1024;
+                    if (fm_locked || fm_low_k) r -= 1024;
                     r -= (qhist * 1024) / 6144;
                     red = r / 1024;
                 } else if (is_bad_cap && !gives_chk) {

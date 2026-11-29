@@ -117,6 +117,7 @@ typedef struct {
     int deterministic_book; /* 0/1 */
     int classic_style;      /* 0/1: dial back modern eval/pruning for 1998 character */
     int use_nnue;           /* 0/1: use embedded SIMD NNUE eval (when classic_style=0) */
+    int fortress_mode;      /* 0/1: aggressive fortress/stalemate/zugzwang analysis mode */
     int threads;         /* 1..64, default 1 */
 } EngineSettings;
 
