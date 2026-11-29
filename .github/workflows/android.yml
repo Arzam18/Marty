@@ -34,6 +34,10 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The legacy 'tools' SDK package no longer exists in Google's repository.
+          # The build uses the NDK directly; platform-tools is the only extra package needed.
+          packages: platform-tools
 
       - name: Install Android NDK r27c
         shell: bash
